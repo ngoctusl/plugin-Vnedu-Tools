@@ -63,12 +63,12 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: |
           python -m pip install --upgrade pip
-          pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-cache-dir torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
           pip install --no-cache-dir \
-            transformers timm safetensors huggingface_hub omegaconf pyyaml \
+            "numpy<2" transformers==4.46.3 timm safetensors huggingface_hub omegaconf pyyaml \
             fvcore iopath yacs termcolor tabulate opencv-python-headless scipy scikit-image \
-            onnx onnxscript onnxruntime onnxconverter-common \
-            numpy einops easydict pillow
+            onnx==1.17.0 onnxscript onnxruntime==1.20.1 onnxconverter-common==1.14.0 \
+            einops easydict pillow
 
       - name: Export & FP16-compress AdaFace IR-50 WebFace4M (Pro) and collect models
         if: steps.check.outputs.skip != 'true'
