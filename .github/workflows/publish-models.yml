@@ -66,6 +66,7 @@ jobs:
           pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install --no-cache-dir \
             transformers timm safetensors huggingface_hub omegaconf pyyaml \
+            fvcore iopath yacs termcolor tabulate opencv-python-headless scipy scikit-image \
             onnx onnxscript onnxruntime onnxconverter-common \
             numpy einops easydict pillow
 

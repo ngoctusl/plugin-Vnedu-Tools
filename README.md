@@ -1,4 +1,4 @@
-# plugin-Vnedu-Tools
+# plugin-Vnedu-Tools (v1.0.1)
 
 Kho lưu trữ riêng các mô hình AI ONNX (Plugin AI) cho ứng dụng **VnEdu Tools DNT Mobile**.
 
