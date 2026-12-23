@@ -32,35 +32,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           FORCE="${{ github.event.inputs.force_rebuild }}"
-          if [ "$FORCE" = "true" ]; then
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          ASSETS=$(gh release view models --json assets -q '.assets[].name' 2>/dev/null || true)
+
+          if [ "$FORCE" = "true" ] || ! echo "$ASSETS" | grep -qx "adaface_ir50_webface4m_fp16.onnx"; then
+            echo "need_pro=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Pro model already exists on Release models -> skip Python export."
+            echo "need_pro=false" >> "$GITHUB_OUTPUT"
           fi
 
-          ASSETS=$(gh release view models --json assets -q '.assets[].name' 2>/dev/null || true)
-          NEED=0
-          for f in w600k_mbf_fp16.onnx ocr_det_v5.onnx yolov11_phd_s.onnx adaface_ir50_webface4m_fp16.onnx; do
-            if ! echo "$ASSETS" | grep -qx "$f"; then
-              echo "Missing release asset: $f"
-              NEED=1
+          NEED_CORE=0
+          for f in w600k_mbf.onnx ocr_det_v5.onnx yolov11_phd_s.onnx; do
+            if [ "$FORCE" = "true" ] || ! echo "$ASSETS" | grep -qx "$f"; then
+              NEED_CORE=1
             fi
           done
-
-          if [ "$NEED" -eq 0 ]; then
-            echo "All 4 AI model assets already exist in Release models. Skipping."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
+          if [ "$NEED_CORE" -eq 1 ]; then
+            echo "need_core=true" >> "$GITHUB_OUTPUT"
           else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "need_core=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Setup Python 3.11
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.need_pro == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Install Python export & FP16 dependencies
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.need_pro == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install --no-cache-dir torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
@@ -70,11 +70,10 @@ jobs:
             onnx==1.17.0 onnxscript onnxruntime==1.20.1 onnxconverter-common==1.14.0 \
             einops easydict pillow
 
-      - name: Export & FP16-compress AdaFace IR-50 WebFace4M (Pro) and collect models
-        if: steps.check.outputs.skip != 'true'
+      - name: Export & FP16-compress AdaFace IR-50 WebFace4M (Pro)
+        if: steps.check.outputs.need_pro == 'true'
         run: |
           mkdir -p release_models
-          cp models/*.onnx release_models/
           python3 - << 'PYEOF'
           import inspect
           import os
@@ -91,16 +90,13 @@ jobs:
 
           repo_id = "minchul/cvlface_adaface_ir50_webface4m"
           repo_dir = os.path.abspath("cvlface_repo")
-          print(f"[INFO] Downloading snapshot {repo_id} -> {repo_dir}...")
           snapshot_download(repo_id=repo_id, local_dir=repo_dir)
           if repo_dir not in sys.path:
               sys.path.insert(0, repo_dir)
 
-          # cvlface wrapper.py opens 'pretrained_model/model.yaml' relative to CWD
           orig_cwd = os.getcwd()
           os.chdir(repo_dir)
           try:
-              print(f"[INFO] Loading model from {repo_dir}...")
               base_model = AutoModel.from_pretrained(repo_dir, trust_remote_code=True)
           finally:
               os.chdir(orig_cwd)
@@ -123,8 +119,7 @@ jobs:
           dummy = torch.randn(1, 3, 112, 112, dtype=torch.float32)
           with torch.no_grad():
               sample_out = wrapper(dummy)
-          print(f"[INFO] PyTorch forward output shape: {tuple(sample_out.shape)}, norm: {float(sample_out.norm()):.5f}")
-          assert sample_out.shape == (1, 512), f"Unexpected output shape: {sample_out.shape}"
+          assert sample_out.shape == (1, 512)
 
           fp32_path = "adaface_ir50_webface4m_fp32.onnx"
           fp16_path = "release_models/adaface_ir50_webface4m_fp16.onnx"
@@ -140,8 +135,6 @@ jobs:
               export_kwargs["dynamo"] = False
 
           torch.onnx.export(wrapper, dummy, fp32_path, **export_kwargs)
-          print(f"[OK] Exported FP32 ONNX: {os.path.getsize(fp32_path) / 1048576:.2f} MB")
-
           model_fp32 = onnx.load(fp32_path)
           model_fp16 = float16.convert_float_to_float16(
               model_fp32,
@@ -151,29 +144,28 @@ jobs:
           onnx.save(model_fp16, fp16_path)
           fp16_mb = os.path.getsize(fp16_path) / 1048576
           print(f"[OK] Compressed Pro FP16 ONNX: {fp16_mb:.2f} MB")
-          assert 65.0 <= fp16_mb <= 115.0, f"Unexpected FP16 size: {fp16_mb:.2f} MB"
+          assert 65.0 <= fp16_mb <= 115.0
 
           sess_fp32 = ort.InferenceSession(fp32_path, providers=["CPUExecutionProvider"])
           sess_fp16 = ort.InferenceSession(fp16_path, providers=["CPUExecutionProvider"])
           rng = np.random.default_rng(42)
-          sims = []
           for idx in range(3):
               x = rng.uniform(-1.0, 1.0, size=(1, 3, 112, 112)).astype(np.float32)
               v32 = sess_fp32.run(None, {"input": x})[0][0]
               v16 = sess_fp16.run(None, {"input": x})[0][0]
               cos = float(np.dot(v32, v16) / (np.linalg.norm(v32) * np.linalg.norm(v16) + 1e-12))
-              sims.append(cos)
-              print(f"  [VERIFY #{idx+1}] cosine(FP32, FP16) = {cos:.6f}")
-          assert min(sims) >= 0.999, f"FP16 cosine similarity too low: {min(sims):.6f}"
-          print("[OK] AdaFace IR-50 WebFace4M FP16 verified!")
+              assert cos >= 0.999
+          print("[OK] Verified Pro FP16!")
           PYEOF
-          ls -lh release_models/
 
       - name: Publish models to GitHub Release models
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.need_pro == 'true' || steps.check.outputs.need_core == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mkdir -p release_models
+          cp models/*.onnx release_models/
+          ls -lh release_models/
           if gh release view models >/dev/null 2>&1; then
             gh release upload models release_models/*.onnx --clobber
           else
@@ -181,7 +173,7 @@ jobs:
               release_models/*.onnx \
               --title "plugin-Vnedu-Tools (AI Models Pack)" \
               --notes "Bộ 4 mô hình AI ONNX cho VnEdu Tools DNT Mobile:
-          - \`w600k_mbf_fp16.onnx\` (~6.5 MB FP16): Nhận diện khuôn mặt **Lite**
+          - \`w600k_mbf.onnx\` (~13 MB FP32 chuẩn gốc): Nhận diện khuôn mặt **Lite**
           - \`adaface_ir50_webface4m_fp16.onnx\` (~87 MB FP16): Nhận diện khuôn mặt **Pro** (WebFace4M + ảnh mờ/xa)
           - \`ocr_det_v5.onnx\` (~4.6 MB): Phát hiện dòng chữ OCR Offline
           - \`yolov11_phd_s.onnx\` (~36.1 MB): Đếm sĩ số học sinh bằng Camera AI"
