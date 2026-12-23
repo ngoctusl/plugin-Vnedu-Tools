@@ -41,6 +41,13 @@ jobs:
             echo "need_pro=false" >> "$GITHUB_OUTPUT"
           fi
 
+          if [ "$FORCE" = "true" ] || ! echo "$ASSETS" | grep -qx "scrfd_10g_bnkps.onnx"; then
+            echo "need_scrfd=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "SCRFD-10G detector already exists on Release models -> skip download."
+            echo "need_scrfd=false" >> "$GITHUB_OUTPUT"
+          fi
+
           NEED_CORE=0
           for f in w600k_mbf.onnx ocr_det_v5.onnx yolov11_phd_s.onnx; do
             if [ "$FORCE" = "true" ] || ! echo "$ASSETS" | grep -qx "$f"; then
@@ -158,8 +165,20 @@ jobs:
           print("[OK] Verified Pro FP16!")
           PYEOF
 
+      - name: Download & Verify SCRFD-10G-KPS (InsightFace buffalo_l)
+        if: steps.check.outputs.need_scrfd == 'true'
+        run: |
+          mkdir -p release_models /tmp/buffalo_l
+          curl -fL --retry 3 --retry-delay 3             -o /tmp/buffalo_l/buffalo_l.zip             "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip"
+          unzip -o -j /tmp/buffalo_l/buffalo_l.zip "det_10g.onnx" -d /tmp/buffalo_l/
+          mv /tmp/buffalo_l/det_10g.onnx release_models/scrfd_10g_bnkps.onnx
+          ls -lh release_models/scrfd_10g_bnkps.onnx
+          SIZE=$(stat -c%s release_models/scrfd_10g_bnkps.onnx)
+          echo "SCRFD-10G size: $SIZE bytes"
+          test "$SIZE" -ge 14000000
+
       - name: Publish models to GitHub Release models
-        if: steps.check.outputs.need_pro == 'true' || steps.check.outputs.need_core == 'true'
+        if: steps.check.outputs.need_pro == 'true' || steps.check.outputs.need_core == 'true' || steps.check.outputs.need_scrfd == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -172,7 +191,8 @@ jobs:
             gh release create models \
               release_models/*.onnx \
               --title "plugin-Vnedu-Tools (AI Models Pack)" \
-              --notes "Bộ 4 mô hình AI ONNX cho VnEdu Tools DNT Mobile:
+              --notes "Bộ 5 mô hình AI ONNX cho VnEdu Tools DNT Mobile:
+          - \`scrfd_10g_bnkps.onnx\` (~16.1 MB FP32): Phát hiện khuôn mặt + 5 điểm mốc siêu nhanh/chuẩn bàn cuối (**SCRFD-10G**)
           - \`w600k_mbf.onnx\` (~13 MB FP32 chuẩn gốc): Nhận diện khuôn mặt **Lite**
           - \`adaface_ir50_webface4m_fp16.onnx\` (~87 MB FP16): Nhận diện khuôn mặt **Pro** (WebFace4M + ảnh mờ/xa)
           - \`ocr_det_v5.onnx\` (~4.6 MB): Phát hiện dòng chữ OCR Offline
