@@ -34,10 +34,10 @@ jobs:
           FORCE="${{ github.event.inputs.force_rebuild }}"
           ASSETS=$(gh release view models --json assets -q '.assets[].name' 2>/dev/null || true)
 
-          if [ "$FORCE" = "true" ] || ! echo "$ASSETS" | grep -qx "adaface_ir50_webface4m_fp16.onnx"; then
+          if [ "$FORCE" = "true" ] || ! echo "$ASSETS" | grep -qx "adaface_ir101_webface12m_fp16.onnx"; then
             echo "need_pro=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Pro model already exists on Release models -> skip Python export."
+            echo "Pro IR-101 WebFace12M model already exists on Release models -> skip Python export."
             echo "need_pro=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -77,7 +77,7 @@ jobs:
             onnx==1.17.0 onnxscript onnxruntime==1.20.1 onnxconverter-common==1.14.0 \
             einops easydict pillow
 
-      - name: Export & FP16-compress AdaFace IR-50 WebFace4M (Pro)
+      - name: Export & FP16-compress AdaFace IR-101 WebFace12M (Pro SOTA)
         if: steps.check.outputs.need_pro == 'true'
         run: |
           mkdir -p release_models
@@ -95,7 +95,7 @@ jobs:
           from onnxconverter_common import float16
           from transformers import AutoModel
 
-          repo_id = "minchul/cvlface_adaface_ir50_webface4m"
+          repo_id = "minchul/cvlface_adaface_ir101_webface12m"
           repo_dir = os.path.abspath("cvlface_repo")
           snapshot_download(repo_id=repo_id, local_dir=repo_dir)
           if repo_dir not in sys.path:
@@ -128,8 +128,8 @@ jobs:
               sample_out = wrapper(dummy)
           assert sample_out.shape == (1, 512)
 
-          fp32_path = "adaface_ir50_webface4m_fp32.onnx"
-          fp16_path = "release_models/adaface_ir50_webface4m_fp16.onnx"
+          fp32_path = "adaface_ir101_webface12m_fp32.onnx"
+          fp16_path = "release_models/adaface_ir101_webface12m_fp16.onnx"
 
           export_kwargs = dict(
               opset_version=17,
@@ -151,7 +151,7 @@ jobs:
           onnx.save(model_fp16, fp16_path)
           fp16_mb = os.path.getsize(fp16_path) / 1048576
           print(f"[OK] Compressed Pro FP16 ONNX: {fp16_mb:.2f} MB")
-          assert 65.0 <= fp16_mb <= 115.0
+          assert 100.0 <= fp16_mb <= 170.0
 
           sess_fp32 = ort.InferenceSession(fp32_path, providers=["CPUExecutionProvider"])
           sess_fp16 = ort.InferenceSession(fp16_path, providers=["CPUExecutionProvider"])
@@ -194,7 +194,7 @@ jobs:
               --notes "Bộ 5 mô hình AI ONNX cho VnEdu Tools DNT Mobile:
           - \`scrfd_10g_bnkps.onnx\` (~16.1 MB FP32): Phát hiện khuôn mặt + 5 điểm mốc siêu nhanh/chuẩn bàn cuối (**SCRFD-10G**)
           - \`w600k_mbf.onnx\` (~13 MB FP32 chuẩn gốc): Nhận diện khuôn mặt **Lite**
-          - \`adaface_ir50_webface4m_fp16.onnx\` (~87 MB FP16): Nhận diện khuôn mặt **Pro** (WebFace4M + ảnh mờ/xa)
+          - \`adaface_ir101_webface12m_fp16.onnx\` (~130 MB FP16): Nhận diện khuôn mặt **Pro SOTA** (AdaFace IR-101 WebFace12M, chuyên ảnh mờ/xa)
           - \`ocr_det_v5.onnx\` (~4.6 MB): Phát hiện dòng chữ OCR Offline
           - \`yolov11_phd_s.onnx\` (~36.1 MB): Đếm sĩ số học sinh bằng Camera AI"
           fi
