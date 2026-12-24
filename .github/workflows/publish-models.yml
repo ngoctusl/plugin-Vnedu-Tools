@@ -60,6 +60,13 @@ jobs:
             echo "need_core=false" >> "$GITHUB_OUTPUT"
           fi
 
+          if [ "$FORCE" = "true" ] || ! echo "$ASSETS" | grep -qx "modnet_portrait.onnx" || ! echo "$ASSETS" | grep -qx "face_parsing.onnx"; then
+            echo "need_idphoto=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ID Photo Studio AI models (modnet_portrait.onnx + face_parsing.onnx) already exist -> skip download."
+            echo "need_idphoto=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Python 3.11
         if: steps.check.outputs.need_pro == 'true'
         uses: actions/setup-python@v5
@@ -177,13 +184,32 @@ jobs:
           echo "SCRFD-10G size: $SIZE bytes"
           test "$SIZE" -ge 14000000
 
+      - name: Download & Verify ID Photo Studio AI (MODNet + SegFormer-B0 Face Parsing)
+        if: steps.check.outputs.need_idphoto == 'true'
+        run: |
+          mkdir -p release_models
+          # 1. MODNet Photographic Portrait Matting (~25.9 MB FP32, HivisionIDPhotos standard)
+          curl -fL --retry 3 --retry-delay 3             -o release_models/modnet_portrait.onnx             "https://huggingface.co/openpixels-app/browser-models/resolve/main/modnet_photographic_portrait_matting.onnx"           || curl -fL --retry 3 --retry-delay 3             -o release_models/modnet_portrait.onnx             "https://huggingface.co/TheEeeeLin/HivisionIDPhotos_matting/resolve/034769305faf641ad94edfac654aba13be06e816/modnet_photographic_portrait_matting.onnx"
+          MOD_SIZE=$(stat -c%s release_models/modnet_portrait.onnx)
+          echo "MODNet size: $MOD_SIZE bytes"
+          test "$MOD_SIZE" -ge 20000000
+
+          # 2. SegFormer-B0 Face Parsing (~14.5 MB FP32, 19-class CelebAMask-HQ: hair/skin/neck/ears/cloth/bg)
+          curl -fL --retry 3 --retry-delay 3             -o release_models/face_parsing.onnx             "https://github.com/yakhyo/face-parsing/releases/download/weights/segformer_b0.onnx"           || curl -fL --retry 3 --retry-delay 3             -o release_models/face_parsing.onnx             "https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18_v2.onnx"
+          FP_SIZE=$(stat -c%s release_models/face_parsing.onnx)
+          echo "Face Parsing size: $FP_SIZE bytes"
+          test "$FP_SIZE" -ge 10000000
+          ls -lh release_models/modnet_portrait.onnx release_models/face_parsing.onnx
+
       - name: Publish models to GitHub Release models
-        if: steps.check.outputs.need_pro == 'true' || steps.check.outputs.need_core == 'true' || steps.check.outputs.need_scrfd == 'true'
+        if: steps.check.outputs.need_pro == 'true' || steps.check.outputs.need_core == 'true' || steps.check.outputs.need_scrfd == 'true' || steps.check.outputs.need_idphoto == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p release_models
-          cp models/*.onnx release_models/
+          if [ "${{ steps.check.outputs.need_core }}" = "true" ]; then
+            cp models/*.onnx release_models/
+          fi
           ls -lh release_models/
           if gh release view models >/dev/null 2>&1; then
             gh release upload models release_models/*.onnx --clobber
@@ -196,5 +222,7 @@ jobs:
           - \`w600k_mbf.onnx\` (~13 MB FP32 chuẩn gốc): Nhận diện khuôn mặt **Lite**
           - \`adaface_ir101_webface12m_fp16.onnx\` (~130 MB FP16): Nhận diện khuôn mặt **Pro SOTA** (AdaFace IR-101 WebFace12M, chuyên ảnh mờ/xa)
           - \`ocr_det_v5.onnx\` (~4.6 MB): Phát hiện dòng chữ OCR Offline
-          - \`yolov11_phd_s.onnx\` (~36.1 MB): Đếm sĩ số học sinh bằng Camera AI"
+          - \`yolov11_phd_s.onnx\` (~36.1 MB): Đếm sĩ số học sinh bằng Camera AI
+          - `modnet_portrait.onnx` (~25.9 MB): Tách nền chân dung mượt từng sợi tóc (**MODNet**)
+          - `face_parsing.onnx` (~14.5 MB): Phân tách 19 bộ phận khuôn mặt/tóc/cổ/áo cũ (**SegFormer-B0**)"
           fi
